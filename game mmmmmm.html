@@ -1,0 +1,398 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Arcade Shift // Advanced HTML5 Canvas Game</title>
+    <style>
+        :root {
+            --bg-dark: #0a0e17;
+            --neon-blue: #00f0ff;
+            --neon-pink: #ff007f;
+            --neon-green: #39ff14;
+            --text-light: #f0f4f8;
+            --font-game: 'Courier New', Courier, monospace;
+        }
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        body {
+            background-color: var(--bg-dark);
+            color: var(--text-light);
+            font-family: var(--font-game);
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            overflow: hidden;
+            user-select: none;
+        }
+
+        #game-container {
+            position: relative;
+            box-shadow: 0 0 30px rgba(0, 240, 255, 0.2);
+            border: 2px solid var(--neon-blue);
+            border-radius: 8px;
+            background: #000;
+        }
+
+        canvas {
+            display: block;
+            border-radius: 6px;
+        }
+
+        .ui-overlay {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            right: 20px;
+            display: flex;
+            justify-content: space-between;
+            font-size: 1.2rem;
+            text-shadow: 0 0 8px var(--neon-blue);
+            pointer-events: none;
+        }
+
+        #screen-overlay {
+            position: absolute;
+            inset: 0;
+            background: rgba(10, 14, 23, 0.85);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            backdrop-filter: blur(4px);
+            border-radius: 6px;
+            transition: opacity 0.3s ease;
+        }
+
+        .hidden {
+            opacity: 0;
+            pointer-events: none;
+        }
+
+        h1 {
+            color: var(--neon-pink);
+            font-size: 2.5rem;
+            margin-bottom: 10px;
+            text-shadow: 0 0 15px var(--neon-pink);
+            text-transform: uppercase;
+        }
+
+        p {
+            margin-bottom: 25px;
+            color: #8fa0ba;
+            text-align: center;
+            line-height: 1.5;
+        }
+
+        button {
+            background: transparent;
+            border: 2px solid var(--neon-green);
+            color: var(--neon-green);
+            padding: 12px 30px;
+            font-family: var(--font-game);
+            font-size: 1.1rem;
+            font-weight: bold;
+            cursor: pointer;
+            border-radius: 4px;
+            text-transform: uppercase;
+            box-shadow: 0 0 10px rgba(57, 255, 20, 0.2);
+            transition: all 0.2s ease;
+        }
+
+        button:hover {
+            background: var(--neon-green);
+            color: var(--bg-dark);
+            box-shadow: 0 0 20px var(--neon-green);
+        }
+    </style>
+</head>
+<body>
+
+    <div id="game-container">
+        <div class="ui-overlay">
+            <div id="score-display">SCORE: 0</div>
+            <div id="level-display">STAGE: 1</div>
+        </div>
+
+        <canvas id="gameCanvas" width="800" height="500"></canvas>
+
+        <div id="screen-overlay">
+            <h1 id="overlay-title">Space Evader</h1>
+            <p id="overlay-desc">Use [Arrow Keys] or [WASD] to Move.<br>Avoid the falling digital hazards.</p>
+            <button id="start-btn">Initialize System</button>
+        </div>
+    </div>
+
+    <script>
+        // --- Web Audio Synthesizer Engine ---
+        const AudioEngine = {
+            ctx: null,
+            init() {
+                if (!this.ctx) this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+            },
+            playLaser() {
+                this.init();
+                let osc = this.ctx.createOscillator();
+                let gain = this.ctx.createGain();
+                osc.connect(gain);
+                gain.connect(this.ctx.destination);
+                
+                osc.type = 'sawtooth';
+                osc.frequency.setValueAtTime(150, this.ctx.currentTime);
+                osc.frequency.exponentialRampToValueAtTime(800, this.ctx.currentTime + 0.15);
+                
+                gain.gain.setValueAtTime(0.1, this.ctx.currentTime);
+                gain.gain.linearRampToValueAtTime(0.01, this.ctx.currentTime + 0.15);
+                
+                osc.start();
+                osc.stop(this.ctx.currentTime + 0.15);
+            },
+            playExplosion() {
+                this.init();
+                let osc = this.ctx.createOscillator();
+                let gain = this.ctx.createGain();
+                osc.connect(gain);
+                gain.connect(this.ctx.destination);
+                
+                osc.type = 'triangle';
+                osc.frequency.setValueAtTime(120, this.ctx.currentTime);
+                osc.frequency.linearRampToValueAtTime(40, this.ctx.currentTime + 0.4);
+                
+                gain.gain.setValueAtTime(0.3, this.ctx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.01, this.ctx.currentTime + 0.4);
+                
+                osc.start();
+                osc.stop(this.ctx.currentTime + 0.4);
+            }
+        };
+
+        // --- Core Setup Variables ---
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const scoreDisplay = document.getElementById('score-display');
+        const levelDisplay = document.getElementById('level-display');
+        const screenOverlay = document.getElementById('screen-overlay');
+        const startBtn = document.getElementById('start-btn');
+        const overlayTitle = document.getElementById('overlay-title');
+        const overlayDesc = document.getElementById('overlay-desc');
+
+        let score = 0;
+        let stage = 1;
+        let isGameRunning = false;
+        let enemies = [];
+        let particles = [];
+        let spawnTimer = 0;
+        let keys = {};
+
+        // --- Player Object Blueprint ---
+        const player = {
+            x: canvas.width / 2 - 20,
+            y: canvas.height - 60,
+            width: 40,
+            height: 40,
+            speed: 7,
+            color: '#00f0ff',
+            draw() {
+                ctx.save();
+                ctx.shadowBlur = 15;
+                ctx.shadowColor = this.color;
+                ctx.fillStyle = this.color;
+                
+                // Advanced geometric ship design
+                ctx.beginPath();
+                ctx.moveTo(this.x + this.width / 2, this.y);
+                ctx.lineTo(this.x + this.width, this.y + this.height);
+                ctx.lineTo(this.x + this.width * 0.7, this.y + this.height * 0.8);
+                ctx.lineTo(this.x + this.width * 0.3, this.y + this.height * 0.8);
+                ctx.lineTo(this.x, this.y + this.height);
+                ctx.closePath();
+                ctx.fill();
+                ctx.restore();
+            },
+            update() {
+                if (keys['ArrowLeft'] || keys['a']) this.x -= this.speed;
+                if (keys['ArrowRight'] || keys['d']) this.x += this.speed;
+                if (keys['ArrowUp'] || keys['w']) this.y -= this.speed;
+                if (keys['ArrowDown'] || keys['s']) this.y += this.speed;
+
+                // Handle boundaries
+                if (this.x < 0) this.x = 0;
+                if (this.x > canvas.width - this.width) this.x = canvas.width - this.width;
+                if (this.y < 0) this.y = 0;
+                if (this.y > canvas.height - this.height) this.y = canvas.height - this.height;
+            }
+        };
+
+        // --- Component Classes ---
+        class Enemy {
+            constructor() {
+                this.width = Math.random() * 25 + 15;
+                this.height = this.width;
+                this.x = Math.random() * (canvas.width - this.width);
+                this.y = -this.height;
+                this.speed = Math.random() * 3 + 2 + (stage * 0.5);
+                this.rotation = 0;
+                this.rotationSpeed = Math.random() * 0.05 - 0.025;
+                this.color = '#ff007f';
+            }
+            draw() {
+                ctx.save();
+                ctx.translate(this.x + this.width/2, this.y + this.height/2);
+                ctx.rotate(this.rotation);
+                ctx.shadowBlur = 10;
+                ctx.shadowColor = this.color;
+                ctx.strokeStyle = this.color;
+                ctx.lineWidth = 2;
+                ctx.strokeRect(-this.width/2, -this.height/2, this.width, this.height);
+                ctx.restore();
+            }
+            update() {
+                this.y += this.speed;
+                this.rotation += this.rotationSpeed;
+            }
+        }
+
+        class Particle {
+            constructor(x, y, color) {
+                this.x = x;
+                this.y = y;
+                this.color = color;
+                this.radius = Math.random() * 3 + 1;
+                this.vx = Math.random() * 6 - 3;
+                this.vy = Math.random() * 6 - 3;
+                this.alpha = 1;
+                this.decay = Math.random() * 0.02 + 0.015;
+            }
+            draw() {
+                ctx.save();
+                ctx.globalAlpha = this.alpha;
+                ctx.fillStyle = this.color;
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.restore();
+            }
+            update() {
+                this.x += this.vx;
+                this.y += this.vy;
+                this.alpha -= this.decay;
+            }
+        }
+
+        // --- Systems Integration Logic ---
+        function createExplosion(x, y, color) {
+            AudioEngine.playExplosion();
+            for (let i = 0; i < 20; i++) {
+                particles.push(new Particle(x, y, color));
+            }
+        }
+
+        function checkCollision(rect1, rect2) {
+            return rect1.x < rect2.x + rect2.width &&
+                   rect1.x + rect1.width > rect2.x &&
+                   rect1.y < rect2.y + rect2.height &&
+                   rect1.y + rect1.height > rect2.y;
+        }
+
+        function resetGame() {
+            score = 0;
+            stage = 1;
+            enemies = [];
+            particles = [];
+            player.x = canvas.width / 2 - 20;
+            player.y = canvas.height - 60;
+            scoreDisplay.textContent = `SCORE: ${score}`;
+            levelDisplay.textContent = `STAGE: ${stage}`;
+        }
+
+        function gameOver() {
+            isGameRunning = false;
+            screenOverlay.classList.remove('hidden');
+            overlayTitle.textContent = "System Overloaded";
+            overlayTitle.style.color = "var(--neon-pink)";
+            overlayTitle.style.textShadow = "0 0 15px var(--neon-pink)";
+            overlayDesc.innerHTML = `Data link severed.<br>Final Score: <strong>${score}</strong>`;
+            startBtn.textContent = "Reboot Matrix";
+        }
+
+        // --- Main Animation & Loop Runtime ---
+        function gameLoop() {
+            if (!isGameRunning) return;
+
+            // Clear framework frame with minor alpha decay for particle trails
+            ctx.fillStyle = 'rgba(10, 14, 23, 0.3)';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            // 1. Structural Updates
+            player.update();
+            player.draw();
+
+            // Handle Hazard Generation
+            spawnTimer++;
+            let spawnRate = Math.max(10, 30 - stage * 2);
+            if (spawnTimer > spawnRate) {
+                enemies.push(new Enemy());
+                spawnTimer = 0;
+            }
+
+            // Process Active Hazard Objects
+            for (let i = enemies.length - 1; i >= 0; i--) {
+                enemies[i].update();
+                enemies[i].draw();
+
+                // Collision check
+                if (checkCollision(player, enemies[i])) {
+                    createExplosion(player.x + player.width/2, player.y + player.height/2, player.color);
+                    createExplosion(enemies[i].x + enemies[i].width/2, enemies[i].y + enemies[i].height/2, enemies[i].color);
+                    gameOver();
+                    return;
+                }
+
+                // Off-screen point accumulation
+                if (enemies[i].y > canvas.height) {
+                    enemies.splice(i, 1);
+                    score += 10;
+                    scoreDisplay.textContent = `SCORE: ${score}`;
+                    
+                    // Progressive Stage adjustments
+                    if (score % 100 === 0) {
+                        stage++;
+                        levelDisplay.textContent = `STAGE: ${stage}`;
+                        AudioEngine.playLaser();
+                    }
+                }
+            }
+
+            // Process Interactive Particles
+            for (let i = particles.length - 1; i >= 0; i--) {
+                particles[i].update();
+                particles[i].draw();
+                if (particles[i].alpha <= 0) {
+                    particles.splice(i, 1);
+                }
+            }
+
+            requestAnimationFrame(gameLoop);
+        }
+
+        // --- Asynchronous Input Event Framework ---
+        window.addEventListener('keydown', e => keys[e.key] = true);
+        window.addEventListener('keyup', e => keys[e.key] = false);
+
+        startBtn.addEventListener('click', () => {
+            AudioEngine.init();
+            resetGame();
+            screenOverlay.classList.add('hidden');
+            isGameRunning = true;
+            gameLoop();
+        });
+    </script>
+</body>
+</html>
